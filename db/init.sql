@@ -68,14 +68,18 @@ CREATE TABLE lab_pages (
     author_staff_id INTEGER NOT NULL REFERENCES lab_staff(staff_id),
     approved_by     INTEGER REFERENCES lab_staff(staff_id),
     approved_at     TIMESTAMPTZ,
-    published_at    TIMESTAMPTZ
+    published_at    TIMESTAMPTZ,
+    -- 層3（DB側の二重化）：公開済みにできるのは、作成者以外の担当者が承認したページだけ
+    CONSTRAINT lab_pages_two_person_publish CHECK (
+        status <> 'published' OR (approved_by IS NOT NULL AND approved_by <> author_staff_id)
+    )
 );
 
--- 脆弱性のある構成：リンク先に「編集者用URL」を設定し、2人目の確認なしで公開済み
+-- 層1：リンク先を「応募者用URL」に設定し、作成者以外の担当者（staff_id=2）の承認を経て公開
 INSERT INTO lab_pages (slug, title, form_link, status, author_staff_id, approved_by, approved_at, published_at) VALUES
-    ('demo-meetup', '交流イベント（デモ）のご案内', '/f/e_demo_form_8d2c5a/edit', 'published', 1, NULL, NULL, now());
+    ('demo-meetup', '交流イベント（デモ）のご案内', '/f/r_demo_form_4b7e19/viewform', 'published', 1, 2, now(), now());
 
--- 編集画面へのアクセス記録（main では何も書き込まれない）
+-- 層4：編集画面へのアクセス記録（許可・拒否の両方。個人情報・編集者用キー・Bearer の値は入れない）
 CREATE TABLE lab_access_logs (
     log_id         BIGSERIAL PRIMARY KEY,
     logged_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
