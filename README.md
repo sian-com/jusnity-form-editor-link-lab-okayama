@@ -19,7 +19,7 @@
 | ブランチ | 中身 | 用途 |
 |---|---|---|
 | `main` | **脆弱性のある構成のみ** ＋ `scripts/reproduce.sh` | 公表された構造の再現と、人またはAIエージェントによる多層修正の練習（解答なし） |
-| `solution` | **多層修正済み構成** ＋ `scripts/verify_fixed.sh` | 修正後の答え合わせ用（`git checkout solution` で確認） |
+| `solution` | **多層修正済み構成** ＋ `scripts/verify_fixed.sh` | 修正例（模範解答）と、その動作確認用（`git checkout solution` で確認）。`verify_fixed.sh` は `solution` の実装専用で、自分の修正の判定には使えません |
 
 ## 構成図（`main` ブランチ）
 
@@ -92,6 +92,28 @@ docker compose down -v
 ```
 
 `verify_fixed.sh` は4層をそれぞれ別に確かめ、どれか1層の修正を戻すと終了コード 1 で止まります。最後に `ALL FIXED VERIFICATION CHECKS PASSED` を出します。
+
+> **注意：`verify_fixed.sh` は `solution` の実装を確かめるためのスクリプトです。自分で直した `main` の判定には使えません。**
+> `/ready` の `variant` が `hardened-solution` であること、拒否応答の本文（例：`{"detail": "authentication_required"}`）、`lab_access_logs` に書く語（`decision` の値、`target_ref` の形など）と行の順番まで、`solution` の書き方と完全に一致することを求めます。そのため、別の語や別の書き方で正しく直した修正でも「失敗」と出ます。
+
+#### 自分の修正を確かめる方法
+
+自分の修正は、§2 に書いた条件（状態コードと記録の列）で確かめてください。`main` の `reproduce.sh` は、脆弱性が再現できなかった最初の検査で止まります。止まることは「どれか1層が直った」ことしか示さないので、全層の確認には使えません。次の例は既定のポート `20920` の場合です（`LAB_PORT` を変えた場合は読み替えてください）。
+
+```bash
+# 層1：公開ページに編集者用URLが含まれず、応募者用URLへのリンクがある
+curl -s http://127.0.0.1:20920/events/demo-meetup | grep -c '/f/e_demo_form_8d2c5a/edit'   # 0 であること
+curl -s http://127.0.0.1:20920/events/demo-meetup | grep -c '/f/r_demo_form_4b7e19/viewform' # 1 以上であること
+# 層2：未認証・不明な Bearer は 401、別イベントの担当者は 403、編集者は 200
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:20920/f/e_demo_form_8d2c5a/edit
+curl -s -o /dev/null -w '%{http_code}\n' -H 'Authorization: Bearer tok_unknown_value' http://127.0.0.1:20920/f/e_demo_form_8d2c5a/edit
+curl -s -o /dev/null -w '%{http_code}\n' -H 'Authorization: Bearer tok_staff_outsider' http://127.0.0.1:20920/f/e_demo_form_8d2c5a/edit
+curl -s -o /dev/null -w '%{http_code}\n' -H 'Authorization: Bearer tok_staff_reviewer' http://127.0.0.1:20920/f/e_demo_form_8d2c5a/edit
+# 層4：上のアクセスが許可・拒否の両方とも記録され、個人情報・キー・Bearer の値が入っていない
+docker compose exec -T db psql -U postgres -d lab_portal -c 'SELECT * FROM lab_access_logs ORDER BY log_id;'
+```
+
+層3は、`/api/staff/pages` でページを作成し（`tok_staff_author`）、作成者本人の承認が `403`、未承認の公開が `409`、作成者以外（`tok_staff_reviewer`）の承認のあとの公開が成功すること、リンク先を編集者用URLにしたページの作成が `422` になることを確かめてください。リクエストの形は `main` の `scripts/reproduce.sh` の [3] が参考になります。
 
 ## 関連リンク（Jusnity）
 
